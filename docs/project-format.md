@@ -44,10 +44,14 @@ Every path inside the manifest (`initial_scene`, `asset_directories`,
 - **Relative** to the project root (the directory containing the `.corex`).
 - Free of traversal (`..` is not allowed in any component).
 - Free of absolute paths.
-- Non-empty.
+- Non-empty, with no empty or `.` components (including trailing or repeated
+  separators). Both `/` and `\` are treated as separators.
+- Free of Windows drive prefixes, including drive-relative paths such as `C:foo`.
 
-These rules exist so a project cannot reference files outside its own root. The
-engine rejects the manifest (exit code 3) if any path violates them.
+These lexical rules reject direct references outside the project root. They do
+not resolve symbolic links or provide filesystem confinement: a symlink inside
+the project can still point outside it. The engine rejects the manifest (exit
+code 3) if any path violates the lexical rules.
 
 The project root is the directory containing the `.corex` file. For example, for
 `/path/MyGame/MyGame.corex`, the root is `/path/MyGame`.

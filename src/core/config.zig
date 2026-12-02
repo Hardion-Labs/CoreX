@@ -55,8 +55,10 @@ pub const max_config_bytes = 1024 * 1024;
 
 /// Parse configuration bytes, merging over defaults. Pure and testable.
 pub fn parse(gpa: Allocator, bytes: []const u8) LoadError!ProjectConfig {
-    const parsed = std.json.parseFromSlice(RawConfig, gpa, bytes, .{}) catch
-        return error.InvalidJson;
+    const parsed = std.json.parseFromSlice(RawConfig, gpa, bytes, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.InvalidJson,
+    };
     defer parsed.deinit();
     const raw = parsed.value;
 
@@ -153,4 +155,14 @@ test "load: reads settings from disk" {
     const cfg = try load(std.testing.allocator, std.testing.io, buf[0..n]);
     try std.testing.expectEqual(@as(u32, 800), cfg.window_width);
     try std.testing.expectEqual(RendererTier.advanced, cfg.renderer);
+}
+
+fn parseAllocationProbe(gpa: Allocator) !void {
+    _ = try parse(gpa,
+        \\{ "window_width": 1920, "window_height": 1080, "renderer": "low", "vsync": false, "target_fps": 120 }
+    );
+}
+
+test "parse: allocation failures propagate and release config memory" {
+    try @import("alloc_probe.zig").check(parseAllocationProbe, .{});
 }

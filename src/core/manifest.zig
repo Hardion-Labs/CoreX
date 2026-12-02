@@ -81,8 +81,10 @@ pub fn parse(gpa: Allocator, bytes: []const u8) ParseError!Manifest {
     errdefer arena.deinit();
     const a = arena.allocator();
 
-    const parsed = std.json.parseFromSlice(RawManifest, gpa, bytes, .{}) catch
-        return error.InvalidJson;
+    const parsed = std.json.parseFromSlice(RawManifest, gpa, bytes, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.InvalidJson,
+    };
     defer parsed.deinit();
     const raw = parsed.value;
 
@@ -224,6 +226,12 @@ test "parse: unsafe paths rejected" {
         ,
         \\{ "format_version": 1, "name": "X", "engine_version": "0.1.0", "initial_scene": "a/./b.scene" }
         ,
+        \\{ "format_version": 1, "name": "X", "engine_version": "0.1.0", "initial_scene": "scenes//main.scene" }
+        ,
+        \\{ "format_version": 1, "name": "X", "engine_version": "0.1.0", "asset_directories": ["assets/"] }
+        ,
+        \\{ "format_version": 1, "name": "X", "engine_version": "0.1.0", "script_directories": ["C:scripts"] }
+        ,
     };
     for (cases) |src| {
         try std.testing.expectError(error.UnsafePath, parse(std.testing.allocator, src));
@@ -236,4 +244,15 @@ test "parse: incompatible project version is still structurally valid" {
     );
     defer m.deinit();
     try std.testing.expectEqual(version.Compatibility.incompatible_minor, m.compatibility(version.engine));
+}
+
+fn parseAllocationProbe(gpa: Allocator) !void {
+    var m = try parse(gpa,
+        \\{ "format_version": 1, "name": "Game", "id": "my-id", "engine_version": "0.1.0", "initial_scene": "scenes/main.scene", "asset_directories": ["assets", "textures"], "script_directories": ["scripts"] }
+    );
+    defer m.deinit();
+}
+
+test "parse: allocation failures propagate and release manifest memory" {
+    try @import("alloc_probe.zig").check(parseAllocationProbe, .{});
 }

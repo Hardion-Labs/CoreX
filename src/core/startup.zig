@@ -180,17 +180,16 @@ pub fn run(
     // Await both jobs so neither is left running. `config.load` returns a value
     // type (no heap ownership), so discarding it on the assets-error path is
     // leak-free; the asset index owns memory and is cleaned via errdefer.
-    const assets_result = assets_future.await(js.io()) catch |err| {
+    var index = assets_future.await(js.io()) catch |err| {
         _ = config_future.cancel(js.io()) catch {};
         return mapAssetsError(err);
     };
-    const config_result = config_future.await(js.io()) catch |err| {
+    // The index already owns memory before the config future is awaited.
+    // Install cleanup immediately so a config error cannot leak it.
+    errdefer index.deinit();
+    const cfg = config_future.await(js.io()) catch |err| {
         return mapConfigError(err);
     };
-
-    var index = assets_result;
-    errdefer index.deinit();
-    const cfg = config_result;
     profiler.record("config+assets", stage_timer.elapsedNanoseconds());
     stage_timer.restart();
     splash.setProgress("configuration loaded and assets indexed", 0.7);
@@ -374,6 +373,26 @@ test "startup: validate mode succeeds on a minimal project" {
     try std.testing.expect(result.scene == null);
     try std.testing.expect(result.scene_data == null);
     try std.testing.expect(!splash.is_open);
+}
+
+test "startup: invalid configuration releases a populated asset index" {
+    var proj = try TestProject.init();
+    defer proj.deinit();
+    try proj.write("Game.corex", minimal_manifest);
+    try proj.write("assets/textures/hero.png", "asset data");
+    try proj.write("assets/other.txt", "more data");
+    try proj.write("settings.json", "{ invalid json");
+
+    var path_buf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const mpath = try proj.manifestPath(&path_buf);
+    // Exercise both limited and concurrent worker configurations. The testing
+    // allocator checks that the completed index is freed on the error path.
+    for ([_]usize{ 1, 2 }) |workers| {
+        const opts = cli.LaunchOptions{ .mode = .validate, .project_path = mpath, .jobs = workers };
+        var splash = splash_mod.HeadlessSplash{};
+        try std.testing.expectError(error.PreparationFailed, run(std.testing.allocator, std.testing.io, opts, splash.interface()));
+        try std.testing.expect(!splash.is_open);
+    }
 }
 
 test "startup: editor mode prepares scene and indexes assets" {
